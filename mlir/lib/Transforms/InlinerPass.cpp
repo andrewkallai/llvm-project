@@ -237,6 +237,11 @@ void InlinerPass::runOnOperation() {
   opts.ml_inliner_model_selector = mlInlinerModelSelector;
   opts.ml_inliner_skip_policy = mlInlinerSkipPolicy;
   opts.ml_inliner_stop_immediately = mlInlinerStopImmediately;
+  opts.training_log = trainingLogPath;
+  opts.ml_inliner_model_under_training = modelUnderTrainingPath;
+  opts.ml_inliner_output_spec_override = outputSpecOverridePath;
+  opts.ml_inliner_trained_model_feed_prefix = trainedModelFeedPrefix;
+
 //   LDBG() << "Interactive channel: " << inlinerInteractiveChannelBase;
 // LDBG() << "Include default: " << inlinerInteractiveIncludeDefault;
 // LDBG() << "Keep FPI cache: " << mlAdvisorKeepFpiCache;

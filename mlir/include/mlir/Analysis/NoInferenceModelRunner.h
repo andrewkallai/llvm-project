@@ -12,8 +12,10 @@
 
 #include "mlir/Analysis/MLModelRunner.h"
 #include "llvm/Support/Compiler.h"
-namespace mlir {
+namespace llvm {
 class TensorSpec;
+} //namespace llvm
+namespace mlir {
 
 /// A pseudo model runner. We use it to store feature values when collecting
 /// logs for the default policy, in 'development' mode, but never ask it to
@@ -32,5 +34,5 @@ private:
     llvm_unreachable("We shouldn't call run on this model runner.");
   }
 };
-} // namespace llvm
+} // namespace mlir
 #endif // MLIR_ANALYSIS_NOINFERENCEMODELRUNNER_H

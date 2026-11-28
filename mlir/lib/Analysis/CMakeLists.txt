@@ -71,6 +71,7 @@ add_mlir_library(MLIRAnalysisBase
   CallGraph.cpp
   CFGLoopInfo.cpp
   DataLayoutAnalysis.cpp
+  DevelopmentModeInlineAdvisor.cpp
   InteractiveModelRunner.cpp
   Liveness.cpp
   NoInferenceModelRunner.cpp

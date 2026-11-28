@@ -108,7 +108,8 @@ public:
                       std::function<bool(const Inliner::ResolvedCall &)> getDefaultAdvice);
                   // bool getDefaultAdvice);
 
-  ~MLInlineAdvisor() = default;
+  // ~MLInlineAdvisor() = default;
+  virtual ~MLInlineAdvisor() = default;
   // ~MLInlineAdvisor() override = default;
 
   // void onPassEntry(llvm::LazyCallGraph::SCC *SCC);
@@ -138,9 +139,10 @@ public:
                       //  AnalysisOptions Opts);
                       // bool defaultAdvice);
 
+
   // std::unique_ptr<MLInlineAdvisor>
-  // getDevelopmentModeAdvisor(ModuleOp &moduleOp, ModuleAnalysisManager &AM,
-  //                         std::function<bool(CallOpInterface &)> GetDefaultAdvice);
+  // getReleaseModeAdvisor(Operation *moduleOp, AnalysisManager &AM,
+  //                     std::function<bool(const Inliner::ResolvedCall &)> getDefaultAdvice);
 
   std::unique_ptr<MLInlineAdvice> getAdvice(const Inliner::ResolvedCall &resolvedCall,
                                           bool MandatoryOnly = false);
@@ -163,9 +165,7 @@ protected:
   std::unique_ptr<MLInlineAdvice> getMandatoryAdvice(CallOpInterface CB,
                                                    bool Advice);
 
-  // virtual std::unique_ptr<MLInlineAdvice> getMandatoryAdviceImpl(CallBase &CB);
-  // virtual std::unique_ptr<MLInlineAdvice> getMandatoryAdviceImpl(CallOpInterface &CB);
-  std::unique_ptr<MLInlineAdvice> getMandatoryAdviceImpl(CallOpInterface &CB);
+  virtual std::unique_ptr<MLInlineAdvice> getMandatoryAdviceImpl(CallOpInterface &CB);
 
   enum class MandatoryInliningKind { NotMandatory, Always, Never };
 
@@ -173,9 +173,9 @@ protected:
                                                 AnalysisManager &am);
 
 
-  // virtual std::unique_ptr<MLInlineAdvice>
-  std::unique_ptr<MLInlineAdvice>
-  getAdviceFromModel(CallOpInterface CB);
+  virtual std::unique_ptr<MLInlineAdvice>
+  // getAdviceFromModel(CallOpInterface CB);
+  getAdviceFromModel(const Inliner::ResolvedCall &resolvedCall);
   // getAdviceFromModel(CallBase &CB, OptimizationRemarkEmitter &ORE);
 
   // Get the initial 'level' of the function, or 0 if the function has been
@@ -238,16 +238,16 @@ public:
                  bool Recommendation);
                 //  llvm::OptimizationRemarkEmitter &ORE, bool Recommendation);
   // ~MLInlineAdvice() override = default;
-  ~MLInlineAdvice() = default;
+  virtual ~MLInlineAdvice() = default;
 
   // void recordInliningImpl() override;
   // void recordInliningWithCalleeDeletedImpl() override;
   // void recordUnsuccessfulInliningImpl(const llvm::InlineResult &Result) override;
   // void recordUnattemptedInliningImpl() override;
-  void recordInliningImpl();
-  void recordInliningWithCalleeDeletedImpl();
-  void recordUnsuccessfulInliningImpl(const llvm::InlineResult &Result);
-  void recordUnattemptedInliningImpl();
+  virtual void recordInliningImpl();
+  virtual void recordInliningWithCalleeDeletedImpl();
+  // virtual void recordUnsuccessfulInliningImpl(const llvm::InlineResult &Result);
+  // virtual void recordUnattemptedInliningImpl();
 
   MLInlineAdvisor *const Advisor;
 
@@ -281,7 +281,11 @@ private:
   Location callLoc;
 };
 
-} // namespace llvm
+std::unique_ptr<MLInlineAdvisor>
+getDevelopmentModeAdvisor(Operation *moduleOp, AnalysisManager &AM,
+                        std::function<bool(const Inliner::ResolvedCall &)> getDefaultAdvice);
+
+} // namespace mlir 
 
 #endif // MLIR_ANALYSIS_MLINLINEADVISOR_H
 // #endif // LLVM_ANALYSIS_MLINLINEADVISOR_H

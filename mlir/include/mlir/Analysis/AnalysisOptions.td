@@ -348,6 +348,45 @@ defm : BoolField<"ml-inliner-stop-immediately", "false", "">;
 // defm : EnumField<"mlgo-model","llvm::EmitCModelChoice","llvm::EmitCModelChoice::Default","default",["llvm::EmitCModelChoice::Default"],
 //  "Select the MLGO model to execute">;
 
+// DevelopmentModeInlineAdvisor.cpp
+defm : ValueField<"training-log", "StringRef", "",
+  "Path where the development-mode inlining log is saved">;
+
+defm : ValueField<"ml-inliner-model-under-training", "StringRef", "",
+  "Path to SavedModel from the previous training iteration.\n"
+  "The directory is also expected to contain a JSON specification of the \n"
+  "outputs expected to be logged, where the first entry must be the \n"
+  "inlining decision. The file containing the specification should be \n"
+  "called output_spec.json. The expected JSON value is an array of \n"
+  "dictionaries. Each dictionary should have 2 keys: \n"
+  "\n"
+  "- \"tensor_spec, followed by the TensorSpec description of the\n"
+  "output; and \n"
+  "- \"logging_name\", a string indicating the name to use when\n"
+  "logging the output values. \n"
+  "\n"
+  "Example:\n"
+  "[\n"
+  "  {\n"
+  "    \"logging_name\" : \"some_name\", \n"
+  "    \"tensor_spec\" : { \n"
+  "      \"name\" : \"model_name\", \n"
+  "      \"port\" : 0,\n"
+  "      \"shape\" : [2, 3],\n"
+  "      \"type\" : \"float\"\n"
+  "      }\n"
+  "  }\n"
+  "]\n"
+  "\n"
+  "The first value must always correspond to the decision.">;
+
+defm : ValueField<"ml-inliner-output-spec-override", "StringRef", "",
+  "Override the path to the output specification JSON file. See "
+  "ml-inliner-model-under-training for the "
+  "specification of that file.">;
+
+defm : ValueField<"ml-inliner-trained-model-feed-prefix", "StringRef",
+  "\"action_\"", "Prefix for feature names">;
     
 
 

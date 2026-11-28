@@ -410,11 +410,54 @@ def InlinerPass : Pass<"inline"> {
                           "Skip ML decisions when the caller is not cold")
           )}]>,
 
-    Option<"mlInlinerStopImmediately",
-          "ml-inliner-stop-immediately", "bool",
-          /*default=*/"false",
-          "Stop ML inlining immediately">
+      Option<"mlInlinerStopImmediately",
+            "ml-inliner-stop-immediately", "bool",
+            /*default=*/"false",
+            "Stop ML inlining immediately">,
 
+      Option<"trainingLogPath", "training-log", "std::string",
+        "\"\"",
+        "Path where the development - mode inlining log is saved.">,
+
+    Option<"modelUnderTrainingPath", "ml-inliner-model-under-training",
+          "std::string", "\"\"",
+          "Path to SavedModel from the previous training iteration.\n"
+          "The directory is also expected to contain a JSON specification of the \n"
+          "outputs expected to be logged, where the first entry must be the \n"
+          "inlining decision. The file containing the specification should be \n"
+          "called output_spec.json. The expected JSON value is an array of \n"
+          "dictionaries. Each dictionary should have 2 keys: \n"
+          "\n"
+          "- \"tensor_spec, followed by the TensorSpec description of the\n"
+          "output; and \n"
+          "- \"logging_name\", a string indicating the name to use when\n"
+          "logging the output values. \n"
+          "\n"
+          "Example:\n"
+          "[\n"
+          "  {\n"
+          "    \"logging_name\" : \"some_name\", \n"
+          "    \"tensor_spec\" : { \n"
+          "      \"name\" : \"model_name\", \n"
+          "      \"port\" : 0,\n"
+          "      \"shape\" : [2, 3],\n"
+          "      \"type\" : \"float\"\n"
+          "      }\n"
+          "  }\n"
+          "]\n"
+          "\n"
+          "The first value must always correspond to the decision.">,
+
+    Option<"outputSpecOverridePath", "ml-inliner-output-spec-override",
+          "std::string", "\"\"",
+          "Override the path to the output spec json file. See "
+          "-ml-inliner-model-under-training documentation for the "
+          "specification of that file.">,
+
+    Option<"trainedModelFeedPrefix",
+          "ml-inliner-trained-model-feed-prefix",
+          "std::string", "\"action_\"",
+          "Prefix for feature names.">,
   ];
 }
 

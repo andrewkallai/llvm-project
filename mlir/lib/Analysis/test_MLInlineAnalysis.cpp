@@ -838,7 +838,7 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface
       Opts.inliner_interactive_include_default)
     *ModelRunner->getTensor<int64_t>(getFeatureMap().size() - 1) =
         getDefaultAdvice(resolvedCall);
-  return getAdviceFromModel(CB);
+  return getAdviceFromModel(resolvedCall);
 }
 
 MLInlineAdvisor::MandatoryInliningKind
@@ -890,9 +890,10 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdvice(const Inliner::Resolv
 }
 
 std::unique_ptr<MLInlineAdvice>
-MLInlineAdvisor::getAdviceFromModel(CallOpInterface CB) {
+MLInlineAdvisor::getAdviceFromModel(const Inliner::ResolvedCall &resolvedCall) {
+  CallOpInterface cb = resolvedCall.call;
   return std::make_unique<MLInlineAdvice>(
-      this, CB, static_cast<bool>(ModelRunner->evaluate<int64_t>()));
+      this, cb, static_cast<bool>(ModelRunner->evaluate<int64_t>()));
 }
 
 std::unique_ptr<MLInlineAdvice>
