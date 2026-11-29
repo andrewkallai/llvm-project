@@ -306,7 +306,7 @@ void InlinerPass::runOnOperation() {
         // return isProfitableToInline(call, inliningThreshold, advisorFunction, printInlineAdvisor.getValue());
       // };
       // advisor = analysis.getDevelopmentModeAdvisorFunction(mlirMlgoModel.getValue(), profitabilityCb);
-      analysis.getDevelopmentModeAdvisorFunction(mlirMlgoModel.getValue(), profitabilityCb, printInlineAdvisor, opts);
+      analysis.getReleaseModeAdvisorFunction(mlirMlgoModel.getValue(), profitabilityCb, printInlineAdvisor, opts);
       // advisor = analysis.getMLInlineAdvisor();
       profitabilityCb = [this, &mandatoryOnly](const Inliner::ResolvedCall &call) {
         return isProfitableToInline(call, getAnalysisManager(), mandatoryOnly);

@@ -19,15 +19,15 @@
 #include "llvm/Support/Path.h"
 #include <optional>
 
-using namespace llvm;
+using namespace mlir;
 namespace {
 struct LoggedFeatureSpec {
-  TensorSpec Spec;
+  llvm::TensorSpec Spec;
   std::optional<std::string> LoggingName;
 };
 
 std::optional<std::vector<LoggedFeatureSpec>>
-loadOutputSpecs(LLVMContext &Ctx, StringRef ExpectedDecisionName,
+loadOutputSpecs(MLIRContext &Ctx, StringRef ExpectedDecisionName,
                 StringRef ModelPath, StringRef SpecFileOverride) {
   SmallVector<char, 128> OutputSpecsPath;
   StringRef FileName = SpecFileOverride;
@@ -36,54 +36,64 @@ loadOutputSpecs(LLVMContext &Ctx, StringRef ExpectedDecisionName,
     FileName = {OutputSpecsPath.data(), OutputSpecsPath.size()};
   }
 
-  auto BufferOrError = MemoryBuffer::getFileOrSTDIN(FileName);
+  auto BufferOrError = llvm::MemoryBuffer::getFileOrSTDIN(FileName);
   if (!BufferOrError) {
-    Ctx.emitError("Error opening output specs file: " + FileName + " : " +
-                  BufferOrError.getError().message());
+    // Ctx.emitError("Error opening output specs file: " + FileName + " : " +
+    //               BufferOrError.getError().message());
+    emitError(UnknownLoc::get(&Ctx))
+    << "Error opening output specs file: " << FileName
+    << " : " << BufferOrError.getError().message();
     return std::nullopt;
   }
-  auto ParsedJSONValues = json::parse(BufferOrError.get()->getBuffer());
+  auto ParsedJSONValues = llvm::json::parse(BufferOrError.get()->getBuffer());
   if (!ParsedJSONValues) {
-    Ctx.emitError("Could not parse specs file: " + FileName);
+    // Ctx.emitError("Could not parse specs file: " + FileName);
+    emitError(UnknownLoc::get(&Ctx))
+    << "Could not parse specs file: " << FileName;
     return std::nullopt;
   }
   auto ValuesArray = ParsedJSONValues->getAsArray();
   if (!ValuesArray) {
-    Ctx.emitError("Expected an array of {tensor_spec:<TensorSpec>, "
-                  "logging_name:<name>} dictionaries");
+    // Ctx.emitError("Expected an array of {tensor_spec:<llvm::TensorSpec>, "
+                  // "logging_name:<name>} dictionaries");
+    emitError(UnknownLoc::get(&Ctx))
+    << "Expected an array of {tensor_spec:<llvm::TensorSpec>, "
+       "logging_name:<string>} dictionaries.";
     return std::nullopt;
   }
   std::vector<LoggedFeatureSpec> Ret;
+  llvm::LLVMContext basicLLVMContext;
   for (const auto &Value : *ValuesArray)
     if (const auto *Obj = Value.getAsObject())
       if (const auto *SpecPart = Obj->get("tensor_spec"))
-        if (auto TensorSpec = getTensorSpecFromJSON(Ctx, *SpecPart))
+        if (auto TensorSpec = llvm::getTensorSpecFromJSON(basicLLVMContext, *SpecPart))
           if (auto LoggingName = Obj->getString("logging_name")) {
             if (!TensorSpec->isElementType<int64_t>() &&
                 !TensorSpec->isElementType<int32_t>() &&
                 !TensorSpec->isElementType<float>()) {
-              Ctx.emitError(
-                  "Only int64, int32, and float tensors are supported. "
-                  "Found unsupported type for tensor named " +
-                  TensorSpec->name());
+              emitError(UnknownLoc::get(&Ctx))
+              << "Only int64, int32, and float tensors are supported. "
+                 "Found unsupported type for tensor named " +
+                  TensorSpec->name();
               return std::nullopt;
             }
             Ret.push_back({*TensorSpec, LoggingName->str()});
           }
 
   if (ValuesArray->size() != Ret.size()) {
-    Ctx.emitError(
-        "Unable to parse output spec. It should be a json file containing an "
-        "array of dictionaries. Each dictionary must have a 'tensor_spec' key, "
-        "with a json object describing a TensorSpec; and a 'logging_name' key, "
-        "which is a string to use as name when logging this tensor in the "
-        "training log.");
+    emitError(UnknownLoc::get(&Ctx))
+      << "Unable to parse output spec. It should be a json file containing an "
+         "array of dictionaries. Each dictionary must have a 'tensor_spec' key, "
+         "with a json object describing a llvm::TensorSpec; and a 'logging_name' key, "
+         "which is a string to use as name when logging this tensor in the "
+         "training log.";
     return std::nullopt;
   }
   if (Ret.empty() || *Ret[0].LoggingName != ExpectedDecisionName) {
-    Ctx.emitError("The first output spec must describe the decision tensor, "
-                  "and must have the logging_name " +
-                  StringRef(ExpectedDecisionName));
+    emitError(UnknownLoc::get(&Ctx))
+                  << "The first output spec must describe the decision tensor, "
+                      "and must have the logging_name " +
+                      StringRef(ExpectedDecisionName);
     return std::nullopt;
   }
   return Ret;
@@ -91,16 +101,17 @@ loadOutputSpecs(LLVMContext &Ctx, StringRef ExpectedDecisionName,
 } // namespace
 
 ModelUnderTrainingRunner::ModelUnderTrainingRunner(
-    LLVMContext &Ctx, const std::string &ModelPath,
-    const std::vector<TensorSpec> &InputSpecs,
-    const std::vector<TensorSpec> &OutputSpecs,
-    const std::vector<TensorSpec> &ExtraOutputsForLogging)
+    MLIRContext &Ctx, const std::string &ModelPath,
+    const std::vector<llvm::TensorSpec> &InputSpecs,
+    const std::vector<llvm::TensorSpec> &OutputSpecs,
+    const std::vector<llvm::TensorSpec> &ExtraOutputsForLogging)
     : MLModelRunner(Ctx, MLModelRunner::Kind::Development, InputSpecs.size()),
       OutputSpecs(OutputSpecs), ExtraOutputsForLogging(ExtraOutputsForLogging) {
   Evaluator =
-      std::make_unique<TFModelEvaluator>(ModelPath, InputSpecs, OutputSpecs);
+      std::make_unique<llvm::TFModelEvaluator>(ModelPath, InputSpecs, OutputSpecs);
   if (!Evaluator || !Evaluator->isValid()) {
-    Ctx.emitError("Failed to create saved model evaluator");
+    emitError(UnknownLoc::get(&Ctx))
+      << "Failed to create saved model evaluator";
     Evaluator.reset();
     return;
   }
@@ -113,7 +124,8 @@ ModelUnderTrainingRunner::ModelUnderTrainingRunner(
 void *ModelUnderTrainingRunner::evaluateUntyped() {
   LastEvaluationResult = Evaluator->evaluate();
   if (!LastEvaluationResult.has_value()) {
-    Ctx.emitError("Error evaluating model.");
+    emitError(UnknownLoc::get(&Ctx))
+      << "Error evaluating model.";
     return nullptr;
   }
   return LastEvaluationResult->getUntypedTensorValue(0);
@@ -121,22 +133,22 @@ void *ModelUnderTrainingRunner::evaluateUntyped() {
 
 std::unique_ptr<ModelUnderTrainingRunner>
 ModelUnderTrainingRunner::createAndEnsureValid(
-    LLVMContext &Ctx, const std::string &ModelPath, StringRef DecisionName,
-    const std::vector<TensorSpec> &InputSpecs,
+    MLIRContext &Ctx, const std::string &ModelPath, StringRef DecisionName,
+    const std::vector<llvm::TensorSpec> &InputSpecs,
     StringRef OutputSpecsPathOverride) {
   if (auto MaybeOutputSpecs = loadOutputSpecs(Ctx, DecisionName, ModelPath,
                                               OutputSpecsPathOverride)) {
     std::unique_ptr<ModelUnderTrainingRunner> MUTR;
-    std::vector<TensorSpec> OutputSpecs;
-    std::vector<TensorSpec> ExtraOutputsForLogging;
+    std::vector<llvm::TensorSpec> OutputSpecs;
+    std::vector<llvm::TensorSpec> ExtraOutputsForLogging;
     append_range(OutputSpecs,
-                 map_range(*MaybeOutputSpecs, [](const LoggedFeatureSpec &LFS) {
+                 llvm::map_range(*MaybeOutputSpecs, [](const LoggedFeatureSpec &LFS) {
                    return LFS.Spec;
                  }));
     append_range(ExtraOutputsForLogging,
-                 map_range(drop_begin(*MaybeOutputSpecs),
+                 llvm::map_range(llvm::drop_begin(*MaybeOutputSpecs),
                            [](const LoggedFeatureSpec &LFS) {
-                             return TensorSpec(LFS.LoggingName
+                             return llvm::TensorSpec(LFS.LoggingName
                                                    ? *LFS.LoggingName
                                                    : LFS.Spec.name(),
                                                LFS.Spec);
@@ -147,10 +159,11 @@ ModelUnderTrainingRunner::createAndEnsureValid(
     if (MUTR && MUTR->isValid())
       return MUTR;
 
-    Ctx.emitError("Could not load or create model evaluator.");
+    emitError(UnknownLoc::get(&Ctx)) << "Could not load or create model evaluator.";
     return nullptr;
   }
-  Ctx.emitError("Could not load the policy model from the provided path");
+  emitError(UnknownLoc::get(&Ctx))
+    << "Could not load the policy model from the provided path";
   return nullptr;
 }
 

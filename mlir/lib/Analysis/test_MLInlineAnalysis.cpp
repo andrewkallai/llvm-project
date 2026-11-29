@@ -262,10 +262,9 @@ MLInlineAnalysis::getDevelopmentModeAdvisorFunction(EmitCModelChoice model, std:
 AnalysisOptions Opts) {
   setSelectedMLGOModel(model); 
   // auto developmentModeAdvisorFunc = [this](bool defaultAdvice) {
-          //  return llvm::getDevelopmentModeAdvisor(moduleOp, AM, defaultAdvice);
-                      // auto advisor = getReleaseModeAdvisor(moduleOp, AM, std::move(getDefaultAdvice), Opts);
                       setAnalysisOptions(Opts);
-                      auto advisor = getReleaseModeAdvisor(moduleOp, AM, std::move(getDefaultAdvice));
+                      // auto advisor = getReleaseModeAdvisor(moduleOp, AM, std::move(getDefaultAdvice));
+                      auto advisor = getDevelopmentModeAdvisor(moduleOp, AM, std::move(getDefaultAdvice));
                       setMLInlineAdvisor(std::move(advisor));
                       setPrintInlineAdvisor(printInlineAdvisor);
                       // return advisor;
