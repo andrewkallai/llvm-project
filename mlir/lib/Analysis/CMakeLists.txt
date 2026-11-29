@@ -74,6 +74,7 @@ add_mlir_library(MLIRAnalysisBase
   DevelopmentModeInlineAdvisor.cpp
   InteractiveModelRunner.cpp
   Liveness.cpp
+  ModelUnderTrainingRunner.cpp
   NoInferenceModelRunner.cpp
   SliceAnalysis.cpp
   SliceWalk.cpp
