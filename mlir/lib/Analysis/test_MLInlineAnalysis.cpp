@@ -981,15 +981,7 @@ MLInlineAdvice::MLInlineAdvice(MLInlineAdvisor *Advisor, CallOpInterface CB,
     Advisor->getCachedFPI(getCaller());
 }
 
-// void MLInlineAdvice::reportContextForRemark(
-//     DiagnosticInfoOptimizationBase &OR) {
-//   using namespace llvm::ore;
-//   OR << NV("Callee", Callee->getName());
-//   for (size_t I = 0; I < getAdvisor()->getFeatureMap().size(); ++I)
-//     OR << NV(getAdvisor()->getFeatureMap()[I].name(),
-//              *getAdvisor()->getModelRunner().getTensor<int64_t>(I));
-//   OR << NV("ShouldInline", isInliningRecommended());
-// }
+
 void MLInlineAdvice::reportContextForRemark(
     remark::detail::InFlightRemark &OR) {
   OR << remark::metric(
