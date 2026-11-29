@@ -26,6 +26,7 @@
 #include "mlir/Analysis/MLModelRunner.h"
 #include "mlir/Transforms/Inliner.h"
 #include "mlir/Analysis/AnalysisOptions.h"
+#include "mlir/IR/Remarks.h"
 
 
 
@@ -246,8 +247,8 @@ public:
   // void recordUnattemptedInliningImpl() override;
   virtual void recordInliningImpl();
   virtual void recordInliningWithCalleeDeletedImpl();
-  // virtual void recordUnsuccessfulInliningImpl(const llvm::InlineResult &Result);
-  // virtual void recordUnattemptedInliningImpl();
+  virtual void recordUnsuccessfulInliningImpl(LogicalResult Result);
+  virtual void recordUnattemptedInliningImpl();
 
   MLInlineAdvisor *const Advisor;
 
@@ -269,7 +270,7 @@ protected:
 
 
 private:
-  void reportContextForRemark(DiagnosticInfoOptimizationBase &OR);
+  void reportContextForRemark(remark::detail::InFlightRemark &OR);
   MLInlineAdvisor *getAdvisor() const {
   //   // return static_cast<MLInlineAdvisor *>(Advisor);
     return Advisor;

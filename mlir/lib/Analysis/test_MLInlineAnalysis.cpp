@@ -44,7 +44,7 @@
 #include "mlir/Analysis/ReleaseModeModelRunner.h"
 #include "llvm/Support/DebugLog.h"
 #include "llvm/Support/ManagedStatic.h"
-#include "mlir/IR/Remarks.h"
+// #include "mlir/IR/Remarks.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Analysis/CFGLoopInfo.h"
 // #include "mlir/Analysis/AnalysisOptions.h"
@@ -981,7 +981,6 @@ MLInlineAdvice::MLInlineAdvice(MLInlineAdvisor *Advisor, CallOpInterface CB,
     Advisor->getCachedFPI(getCaller());
 }
 
-// /*HERE*/
 // void MLInlineAdvice::reportContextForRemark(
 //     DiagnosticInfoOptimizationBase &OR) {
 //   using namespace llvm::ore;
@@ -991,6 +990,24 @@ MLInlineAdvice::MLInlineAdvice(MLInlineAdvisor *Advisor, CallOpInterface CB,
 //              *getAdvisor()->getModelRunner().getTensor<int64_t>(I));
 //   OR << NV("ShouldInline", isInliningRecommended());
 // }
+void MLInlineAdvice::reportContextForRemark(
+    remark::detail::InFlightRemark &OR) {
+  OR << remark::metric(
+      "Callee", SymbolTable::getSymbolName(Callee).getValue());
+
+  auto &FeatureMap = getAdvisor()->getFeatureMap();
+  auto &ModelRunner = getAdvisor()->getModelRunner();
+
+  for (size_t I = 0; I < FeatureMap.size(); ++I) {
+    auto *Tensor = ModelRunner.getTensor<int64_t>(I);
+    if (!Tensor)
+      continue;
+
+    OR << remark::metric(FeatureMap[I].name(), *Tensor);
+  }
+
+  OR << remark::metric("ShouldInline", isInliningRecommended());
+}
 
 void MLInlineAdvice::updateCachedCallerFPI() const {
   // Advisor->updateCachedFPI(Caller);
@@ -1027,21 +1044,31 @@ void MLInlineAdvice::recordInliningWithCalleeDeletedImpl() {
   getAdvisor()->onSuccessfulInlining(*this, /*CalleeWasDeleted*/ true);
 }
 
-// void MLInlineAdvice::recordUnsuccessfulInliningImpl(
-//     const llvm::InlineResult &Result) {
-//   getAdvisor()->getCachedFPI(*Caller) = PreInlineCallerFPI;
-//   ORE.emit([&]() {
-//     OptimizationRemarkMissed R(DEBUG_TYPE, "InliningAttemptedAndUnsuccessful",
-//                                DLoc, Block);
-//     reportContextForRemark(R);
-//     return R;
-//   });
-// }
-// void MLInlineAdvice::recordUnattemptedInliningImpl() {
-//   assert(!FPU);
-//   ORE.emit([&]() {
-//     OptimizationRemarkMissed R(DEBUG_TYPE, "IniningNotAttempted", DLoc, Block);
-//     reportContextForRemark(R);
-//     return R;
-//   });
-// }
+void MLInlineAdvice::recordUnsuccessfulInliningImpl(
+    LogicalResult result) {
+  assert(failed(result) && "Expected unsuccessful inlining");
+
+  // Restore the caller's pre-inlining FPI.
+  getAdvisor()->getCachedFPI(Caller) = PreInlineCallerFPI;
+
+  auto opts =
+      remark::RemarkOpts::name("InliningAttemptedAndUnsuccessful")
+          .category("Inline");
+
+  auto R = remark::failed(callLoc, opts);
+  reportContextForRemark(R);
+  R << remark::reason("Inlining attempt was unsuccessful");
+}
+
+void MLInlineAdvice::recordUnattemptedInliningImpl() {
+  assert(!isInliningRecommended() &&
+         "Expected a negative inlining recommendation");
+
+  auto opts =
+      remark::RemarkOpts::name("InliningNotAttempted")
+          .category("Inline");
+
+  auto R = remark::missed(callLoc, opts);
+  reportContextForRemark(R);
+  R << remark::reason("Inlining was not attempted");
+}

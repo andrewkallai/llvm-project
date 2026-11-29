@@ -5,14 +5,14 @@
 // This test uses Inputs/test-module.mlir, as it shares it with a similar test
 // for the 'release' mode.
 //
-// REQUIRES: have_tflite, wow
+// REQUIRES: have_tflite
 // RUN: rm -rf %t
 // RUN: rm -rf %t_savedmodel
 // RUN: %python %S/../../../../../llvm/lib/Analysis/models/gen-inline-oz-test-model.py %t_savedmodel
 // RUN: %python %S/../../../../../llvm/lib/Analysis/models/saved-model-to-tflite.py %t_savedmodel %t
 // RUN: mlir-opt --inline='enable-ml-inliner=release' < %S/Inputs/test-module.mlir 2>&1 | FileCheck %S/Inputs/test-module.mlir --check-prefix=DEFAULT
-// RUN: mlir-opt --inline='enable-ml-inliner=development' -ml-inliner-model-under-training=%t < %S/Inputs/test-module.mlir 2>&1 | FileCheck %S/Inputs/test-module.mlir --check-prefix=CHECK
-// RUN: mlir-opt --inline='enable-ml-inliner=development' -training-log=%t.log < %S/Inputs/test-module.mlir 2>&1
+// RUN: mlir-opt --inline='enable-ml-inliner=development ml-inliner-model-under-training=%t' < %S/Inputs/test-module.mlir 2>&1 | FileCheck %S/Inputs/test-module.mlir --check-prefix=CHECK
+// RUN: mlir-opt --inline='enable-ml-inliner=development training-log=%t.log' < %S/Inputs/test-module.mlir 2>&1
 // RUN: %python %S/../../../../../llvm/lib/Analysis/models/log_reader.py %t.log | FileCheck %s --check-prefix=CHECK-LOG
 
 CHECK-LOG: observation: 0

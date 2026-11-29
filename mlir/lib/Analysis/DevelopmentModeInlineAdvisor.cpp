@@ -185,15 +185,15 @@ private:
     log(/*Success=*/true);
   }
 
-  // void recordUnsuccessfulInliningImpl(const InlineResult &result) override {
-  //   MLInlineAdvice::recordUnsuccessfulInliningImpl(result);
-  //   log(/*Success=*/false);
-  // }
+  void recordUnsuccessfulInliningImpl(LogicalResult result) override {
+    MLInlineAdvice::recordUnsuccessfulInliningImpl(result);
+    log(/*Success=*/false);
+  }
 
-  // void recordUnattemptedInliningImpl() override {
-  //   MLInlineAdvice::recordUnattemptedInliningImpl();
-  //   log(/*Success=*/false);
-  // }
+  void recordUnattemptedInliningImpl() override {
+    MLInlineAdvice::recordUnattemptedInliningImpl();
+    log(/*Success=*/false);
+  }
 
   void log(bool Success) {
     if (mandatory)

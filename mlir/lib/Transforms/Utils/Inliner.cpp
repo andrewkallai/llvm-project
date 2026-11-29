@@ -718,8 +718,16 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
       else
         LDBG() << "* Not inlining call: " << i << ". " << call;
     });
-    if (!doInline)
+    if (!doInline) {
+      if(analysis){
+        advice = analysis->get().getMLInlineAdvice();
+        if (advice){
+          if (!advice->isInliningRecommended())
+            advice->recordUnattemptedInliningImpl();
+        }
+      }
       continue;
+    }
 
     unsigned prevSize = calls.size();
     Region *targetRegion = it.targetNode->getCallableRegion();
@@ -734,6 +742,13 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
                    targetRegion, /*shouldCloneInlinedRegion=*/!inlineInPlace);
     if (failed(inlineResult)) {
       LDBG() << "** Failed to inline";
+      if(analysis){
+        advice = analysis->get().getMLInlineAdvice();
+        if (advice){
+          if (advice->isInliningRecommended())
+            advice->recordUnsuccessfulInliningImpl(inlineResult);
+        }
+      }
       continue;
     }
     inlinedAnyCalls = true;
@@ -775,8 +790,12 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
     if(analysis){
       advice = analysis->get().getMLInlineAdvice();
       if(advice){
-        if(advice->isInliningRecommended())
-          advice->recordInliningImpl();
+        if(advice->isInliningRecommended()) {
+          if (inlineInPlace)
+            advice->recordInliningWithCalleeDeletedImpl();
+          else
+            advice->recordInliningImpl();
+        }
       }
     }
   }
