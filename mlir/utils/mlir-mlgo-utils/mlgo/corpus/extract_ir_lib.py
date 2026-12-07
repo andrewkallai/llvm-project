@@ -95,6 +95,9 @@ class TrainingIRExtractor:
     def mlir_file(self):
         return os.path.join(self.dest_dir(), self.module_name() + ".mlir")
 
+    def tmp_file(self):
+        return self.mlir_file() + ".tmp"
+
     def bc_file(self):
         return os.path.join(self.dest_dir(), self.module_name() + ".bc")
 
@@ -135,7 +138,8 @@ class TrainingIRExtractor:
         when invoked, will extract the bitcode section into the self.bc_file()
         file.
         """
-        os.rename(self.input_obj(), self.cir_file())
+        # os.rename(self.input_obj(), self.cir_file())
+        os.rename(self.cir_file(), self.input_obj())
         return
 
     def _get_extraction_mlir_command(
@@ -147,8 +151,9 @@ class TrainingIRExtractor:
         """
         return [
                 cir_opt_path,
-                "-cir-to-llvm", "-o", self.mlir_file(),
-                self.cir_file()
+                "-cir-to-llvm", "--emit-bytecode", "-o", self.tmp_file(),
+                self.input_obj()
+                # self.cir_file()
         ]
 
 
@@ -162,27 +167,55 @@ class TrainingIRExtractor:
         bitcode_section_name: str,
     ) -> str | None:
         """Run llvm-objcopy to extract the .bc and command line."""
-        if not os.path.exists(self.input_obj()):
-            logging.info("%s does not exist.", self.input_obj())
-            return None
+        # if not os.path.exists(self.input_obj()):
+        #     logging.info("%s does not exist.", self.input_obj())
+        #     return None
         os.makedirs(self.dest_dir(), exist_ok=True)
-        print('8'*50)
-        print(cir_opt_path)
+        # print('8'*50)
+        # print(cir_opt_path)
         if cir_opt_path != "":
             try:
-                self._invoke_extraction_cir_command()
-                cmd = self._get_extraction_mlir_command(cir_opt_path)
-                print("Executing:", cmd)
-                subprocess.check_output(
-                    # self._get_extraction_mlir_command(cir_opt_path),
-                    cmd,
-                    stderr=subprocess.STDOUT,
-                    encoding="utf-8",
-                )
+                assert (
+                os.path.exists(self.mlir_file()))
+                if(os.path.exists(self.mlir_file())):
+                    # self._invoke_extraction_cir_command()
+                    subprocess.check_output(
+                        self._get_extraction_cmd_command(llvm_objcopy_path, cmd_section_name),
+                        stderr=subprocess.STDOUT,
+                        encoding="utf-8",
+                    )
+                    if cmd_filter is not None or is_thinlto:
+                        with open(self.cmd_file(), encoding="utf-8") as f:
+                            lines = f.readlines()
+                        assert len(lines) == 1
+                        cmdline = lines[0]
+                        if not should_include_module(cmdline, cmd_filter):
+                            logging.info(
+                                "Excluding module %s because it does not match the filter",
+                                self.input_obj(),
+                            )
+                            os.remove(self.cmd_file())
+                            return None
+                else:
+                    # pass
+                    cmd = self._get_extraction_mlir_command(cir_opt_path)
+                    subprocess.check_output(
+                        cmd,
+                        stderr=subprocess.STDOUT,
+                        encoding="utf-8",
+                        timeout=300,
+                    )
+                    os.replace(self.tmp_file(), self.mlir_file())
+            except subprocess.TimeoutExpired:
+                logging.warning("%s timed out after %s seconds", self.input_obj(), "300")
+                return None
             except subprocess.CalledProcessError as e:
                 # This may happen if  .o file was build from asm (.S source).
                 logging.warning("%s was not processed: %s", self.input_obj(), e)
                 logging.info(e.output)
+                return None
+            except AssertionError as e:
+                print("Skipping file: %s from %s", e, self.mlir_file(), self.cmd_file())
                 return None
         else:
             try:
@@ -221,8 +254,8 @@ class TrainingIRExtractor:
                 return None
         if os.path.basename(cir_opt_path) != "":
             assert (
-                os.path.exists(self.cir_file())
-                and os.path.exists(self.mlir_file())
+                # os.path.exists(self.cir_file())
+                os.path.exists(self.mlir_file())
                 and (not is_thinlto or os.path.exists(self.thinlto_index_file()))
             )
         else:
