@@ -17,6 +17,7 @@ import functools
 import json
 import logging
 from pdb import set_trace
+import shlex
 
 _UNSPECIFIED_OVERRIDE = ["<UNSPECIFIED>"]
 
@@ -42,7 +43,7 @@ def get_thinlto_index(cmdline: str, basedir: str) -> str | None:
 class TrainingIRExtractor:
     """IR and command line extraction from an object file."""
 
-    def __init__(self, obj_relative_path, output_base_dir, obj_base_dir=None):
+    def __init__(self, obj_relative_path, output_base_dir, obj_base_dir=None, cmd_parts=None):
         """Set up a TrainingIRExtractor.
 
         Args:
@@ -55,6 +56,7 @@ class TrainingIRExtractor:
         self._obj_relative_path = obj_relative_path
         self._output_base_dir = output_base_dir
         self._obj_base_dir = obj_base_dir if obj_base_dir is not None else ""
+        self._cmd_parts = cmd_parts if cmd_parts is not None else ""
 
     def obj_base_dir(self):
         return self._obj_base_dir
@@ -151,9 +153,10 @@ class TrainingIRExtractor:
         """
         return [
                 cir_opt_path,
-                "-cir-to-llvm", "--emit-bytecode", "-o", self.tmp_file(),
-                self.input_obj()
-                # self.cir_file()
+                "-cir-to-llvm", "-o", self.tmp_file(),
+                # "-cir-to-llvm", "--emit-bytecode", "-o", self.tmp_file(),
+                # self.input_obj()
+                self.cir_file()
         ]
 
 
@@ -167,45 +170,75 @@ class TrainingIRExtractor:
         bitcode_section_name: str,
     ) -> str | None:
         """Run llvm-objcopy to extract the .bc and command line."""
-        # if not os.path.exists(self.input_obj()):
-        #     logging.info("%s does not exist.", self.input_obj())
-        #     return None
+        if not os.path.exists(self.input_obj()):
+            logging.info("%s does not exist.", self.input_obj())
+            return None
         os.makedirs(self.dest_dir(), exist_ok=True)
         # print('8'*50)
         # print(cir_opt_path)
         if cir_opt_path != "":
             try:
-                assert (
-                os.path.exists(self.mlir_file()))
-                if(os.path.exists(self.mlir_file())):
-                    # self._invoke_extraction_cir_command()
-                    subprocess.check_output(
-                        self._get_extraction_cmd_command(llvm_objcopy_path, cmd_section_name),
-                        stderr=subprocess.STDOUT,
+                # assert (
+                # os.path.exists(self.mlir_file()))
+                clang_path = os.path.join(
+                    os.path.dirname(llvm_objcopy_path),
+                    "clang"
+                )
+                if (self._cmd_parts):
+                    subprocess.check_output([clang_path, *self._cmd_parts[1:],'-fclangir','-emit-cir','-o', self.cir_file()],
+                     stderr=subprocess.STDOUT,
                         encoding="utf-8",
-                    )
-                    if cmd_filter is not None or is_thinlto:
-                        with open(self.cmd_file(), encoding="utf-8") as f:
-                            lines = f.readlines()
-                        assert len(lines) == 1
-                        cmdline = lines[0]
-                        if not should_include_module(cmdline, cmd_filter):
-                            logging.info(
-                                "Excluding module %s because it does not match the filter",
-                                self.input_obj(),
-                            )
-                            os.remove(self.cmd_file())
-                            return None
-                else:
-                    # pass
-                    cmd = self._get_extraction_mlir_command(cir_opt_path)
-                    subprocess.check_output(
+                        timeout=300,
+                        errors="replace")
+                # # if(os.path.exists(self.mlir_file())):
+                #     ### self._invoke_extraction_cir_command()
+                #     subprocess.check_output(
+                #         self._get_extraction_cmd_command(llvm_objcopy_path, cmd_section_name),
+                #         stderr=subprocess.STDOUT,
+                #         encoding="utf-8",
+                #         errors="replace",
+                #     )
+                #     if cmd_filter is not None or is_thinlto:
+                #         with open(self.cmd_file(), encoding="utf-8") as f:
+                #             lines = f.readlines()
+                #         assert len(lines) == 1
+                #         cmdline = lines[0]
+                #         if not should_include_module(cmdline, cmd_filter):
+                #             logging.info(
+                #                 "Excluding module %s because it does not match the filter",
+                #                 self.input_obj(),
+                #             )
+                #             os.remove(self.cmd_file())
+                #             return None
+                # else:
+                cmd = self._get_extraction_mlir_command(cir_opt_path)
+                subprocess.check_output(
                         cmd,
                         stderr=subprocess.STDOUT,
                         encoding="utf-8",
                         timeout=300,
-                    )
-                    os.replace(self.tmp_file(), self.mlir_file())
+                        errors="replace",
+                )
+                os.replace(self.tmp_file(), self.mlir_file())
+                subprocess.check_output(
+                    self._get_extraction_cmd_command(llvm_objcopy_path, cmd_section_name),
+                    stderr=subprocess.STDOUT,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                if cmd_filter is not None or is_thinlto:
+                    with open(self.cmd_file(), encoding="utf-8") as f:
+                        lines = f.readlines()
+                    assert len(lines) == 1
+                    cmdline = lines[0]
+                    if not should_include_module(cmdline, cmd_filter):
+                        logging.info(
+                            "Excluding module %s because it does not match the filter",
+                            self.input_obj(),
+                        )
+                        os.remove(self.cmd_file())
+                        return None
+                    # pass
             except subprocess.TimeoutExpired:
                 logging.warning("%s timed out after %s seconds", self.input_obj(), "300")
                 return None
@@ -312,7 +345,8 @@ def convert_compile_command_to_objectfile(
     if "arguments" in command:
         cmd_parts = command["arguments"]
     elif "command" in command:
-        cmd_parts = command["command"].split()
+        # cmd_parts = command["command"].split()
+        cmd_parts = shlex.split(command["command"])
     else:
         logging.info("compile_commands element has no command and arguments")
         return None
@@ -326,6 +360,7 @@ def convert_compile_command_to_objectfile(
     obj_rel_path = cmd_parts[obj_index]
     # TODO(mtrofin): is the obj_base_dir correct for thinlto index bc files?
     return TrainingIRExtractor(
+       cmd_parts=cmd_parts, 
         obj_relative_path=obj_rel_path,
         output_base_dir=output_dir,
         obj_base_dir=obj_base_dir,
