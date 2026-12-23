@@ -692,8 +692,11 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
     LDBG() << "}";
   });
 
-  MLInlineAdvice *advice = nullptr;
+  // MLInlineAdvice *advice;
+  // std::unique_ptr<MLInlineAdvice> advice;
   auto analysis = inliner.am.getCachedAnalysis<MLInlineAnalysis>();
+  // if (analysis)
+    // advice = std::move(analysis->get().getMLInlineAdvice());
 
           // Try to inline each of the call operations. Don't cache the end iterator
   // here as more calls may be added during inlining.
@@ -711,6 +714,16 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
       newlyBlockedEdges.insert(edge);
     bool doInline =
         !inHistory && !blockedEdges.contains(edge) && shouldInline(it);
+    std::unique_ptr<MLInlineAdvice> advice;
+    if (analysis)
+      advice = std::move(analysis->get().getMLInlineAdvice());
+    llvm::errs() << "[Inliner] call=" << it.call
+             << " inHistory=" << inHistory
+             << " blocked=" << blockedEdges.contains(edge)
+             << " doInline=" << doInline
+             << " hasAdvice=" << (advice != nullptr)
+             << " rec=" << (advice ? advice->isInliningRecommended() : -1)
+             << "\n";
     CallOpInterface call = it.call;
     LLVM_DEBUG({
       if (doInline)
@@ -719,12 +732,13 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
         LDBG() << "* Not inlining call: " << i << ". " << call;
     });
     if (!doInline) {
-      if(analysis){
-        advice = analysis->get().getMLInlineAdvice();
-        if (advice){
+      // if(analysis){
+        // advice = analysis->get().getMLInlineAdvice();
+        if (advice && !advice->isInliningRecommended()) {
+        // if (advice){
           if (!advice->isInliningRecommended())
             advice->recordUnattemptedInliningImpl();
-        }
+        // }
       }
       continue;
     }
@@ -742,12 +756,13 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
                    targetRegion, /*shouldCloneInlinedRegion=*/!inlineInPlace);
     if (failed(inlineResult)) {
       LDBG() << "** Failed to inline";
-      if(analysis){
-        advice = analysis->get().getMLInlineAdvice();
-        if (advice){
-          if (advice->isInliningRecommended())
+      // if(analysis){
+        // advice = analysis->get().getMLInlineAdvice();
+        // if (advice){
+        if (advice && advice->isInliningRecommended()) {
+          // if (advice->isInliningRecommended())
             advice->recordUnsuccessfulInliningImpl(inlineResult);
-        }
+        // }
       }
       continue;
     }
@@ -787,17 +802,18 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
     // if (auto analysis =
           // inliner.am.getCachedAnalysis<MLInlineAnalysis>()) {
       // if (auto *advice = analysis->get().getMLInlineAdvice()){
-    if(analysis){
-      advice = analysis->get().getMLInlineAdvice();
-      if(advice){
-        if(advice->isInliningRecommended()) {
+    // if(analysis){
+      // advice = analysis->get().getMLInlineAdvice();
+      // if(advice){
+        // if(advice->isInliningRecommended()) {
+        if (advice && advice->isInliningRecommended()) {
           if (inlineInPlace)
             advice->recordInliningWithCalleeDeletedImpl();
           else
             advice->recordInliningImpl();
         }
-      }
-    }
+      // }
+    // }
   }
 
   for (CallGraphNode *node : deadNodes) {

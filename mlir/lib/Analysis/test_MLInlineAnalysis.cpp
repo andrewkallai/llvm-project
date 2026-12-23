@@ -48,6 +48,7 @@
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Analysis/CFGLoopInfo.h"
 // #include "mlir/Analysis/AnalysisOptions.h"
+#include "mlir/IR/IRMapping.h"
 
 
 
@@ -492,6 +493,8 @@ void MLInlineAdvisor::onPassExit(llvm::ArrayRef<CallGraphNode *> curSCC) {
     EdgesOfLastSeenNodes += getLocalCalls(F);
   }
 
+  // llvm::errs() << "[onPassExit] EdgeCount=" << EdgeCount
+            //  << " EdgesOfLastSeenNodes=" << EdgesOfLastSeenNodes << "\n";
   // Check on nodes that may have got added to SCC
   for (auto *N : curSCC) {
     assert(!DeadCallGraphNodes.contains(N));
@@ -501,6 +504,10 @@ void MLInlineAdvisor::onPassExit(llvm::ArrayRef<CallGraphNode *> curSCC) {
         N->getCallableRegion()->getParentOp());
       assert(F && !F.isExternal());
       EdgesOfLastSeenNodes += getLocalCalls(F);
+    // llvm::errs() << "  node " << F.getName()
+    //              << " dead=" << DeadFunctions.count(F)
+    //              << " edges=" << getCachedFPI(F).DirectCallsToDefinedFunctions
+    //              << "\n";
     }
   }
   assert(NodeCount >= NodesInLastSCC.size());
@@ -633,56 +640,266 @@ int64_t MLInlineAdvisor::getModuleIRSize() const {
 
 //   return Ret;
 // }
-llvm::FunctionPropertiesInfo &MLInlineAdvisor::getCachedFPI(FunctionOpInterface F) const {
+
+llvm::FunctionPropertiesInfo &
+MLInlineAdvisor::getCachedFPI(FunctionOpInterface F) const {
   auto InsertPair = FPICache.try_emplace(F.getOperation());
   if (!InsertPair.second)
     return InsertPair.first->second;
-   
-   auto &FPI = InsertPair.first->second;
 
-   F.getOperation()->walk([&](Operation *op) {
+  auto &FPI = InsertPair.first->second;
+
+  F.getOperation()->walk([&](Operation *op) {
     if (op != F.getOperation())
       ++FPI.TotalInstructionCount;
     if (auto CB = dyn_cast<CallOpInterface>(op)) {
       Operation *calleeOp =
           call_interface_impl::resolveCallable(CB, &advisorSymbolTable);
-
-      auto Callee =
-          dyn_cast_or_null<FunctionOpInterface>(calleeOp);
-
+      auto Callee = dyn_cast_or_null<FunctionOpInterface>(calleeOp);
       if (Callee && !Callee.isExternal())
         ++FPI.DirectCallsToDefinedFunctions;
     }
   });
 
   Region &region = F.getFunctionBody();
+  FPI.BasicBlockCount = region.getBlocks().size();
+
+  for (Block &block : region) {
+    if (Operation *term = block.getTerminator()) {
+      unsigned numSuccs = term->getNumSuccessors();
+      if (numSuccs > 1)
+        FPI.BlocksReachedFromConditionalInstruction += numSuccs;
+    }
+  }
+
+  if (auto uses = SymbolTable::getSymbolUses(F.getOperation(),
+                                             F.getOperation()->getParentOp()))
+    FPI.Uses = std::distance(uses->begin(), uses->end());
 
   if (!region.hasOneBlock()) {
     DominanceInfo domInfo(F.getOperation());
     CFGLoopInfo loopInfo(domInfo.getDomTree(&region));
+    FPI.TopLevelLoopCount = loopInfo.getTopLevelLoops().size();
 
     for (Block &block : region)
-      FPI.MaxLoopDepth =
-          std::max(FPI.MaxLoopDepth,  static_cast<int64_t>(loopInfo.getLoopDepth(&block)));
+      FPI.MaxLoopDepth = std::max(
+          FPI.MaxLoopDepth, static_cast<int64_t>(loopInfo.getLoopDepth(&block)));
   }
 
   return FPI;
 }
 
+// llvm::FunctionPropertiesInfo &MLInlineAdvisor::getCachedFPI(FunctionOpInterface F) const {
+//   auto InsertPair = FPICache.try_emplace(F.getOperation());
+//   if (!InsertPair.second)
+//     return InsertPair.first->second;
+   
+//    auto &FPI = InsertPair.first->second;
+
+//    F.getOperation()->walk([&](Operation *op) {
+//     if (op != F.getOperation())
+//       ++FPI.TotalInstructionCount;
+//     if (auto CB = dyn_cast<CallOpInterface>(op)) {
+//       Operation *calleeOp =
+//           call_interface_impl::resolveCallable(CB, &advisorSymbolTable);
+
+//       auto Callee =
+//           dyn_cast_or_null<FunctionOpInterface>(calleeOp);
+
+//       if (Callee && !Callee.isExternal())
+//         ++FPI.DirectCallsToDefinedFunctions;
+//     }
+//   });
+
+//   Region &region = F.getFunctionBody();
+
+//   if (!region.hasOneBlock()) {
+//     DominanceInfo domInfo(F.getOperation());
+//     CFGLoopInfo loopInfo(domInfo.getDomTree(&region));
+
+//     for (Block &block : region)
+//       FPI.MaxLoopDepth =
+//           std::max(FPI.MaxLoopDepth,  static_cast<int64_t>(loopInfo.getLoopDepth(&block)));
+//   }
+
+//   return FPI;
+// }
+
+std::optional<llvm::InlineCostFeatures>
+getMLIRInliningCostFeatures(const mlir::Inliner::ResolvedCall &resolvedCall) {
+  MLIRInlineCostFeaturesAnalyzer cfa(resolvedCall);
+  if (mlir::failed(cfa.analyze()))
+    return std::nullopt;
+  return cfa.features();
+}
+
+// Make sure these headers are included at the top of test_MLInlineAnalysis.cpp:
+// #include "mlir/IR/BuiltinOps.h"
+// #include "mlir/IR/IRMapping.h"
+// #include "mlir/Transforms/InliningUtils.h"
+
+static bool isLegalToInlineRegion(const mlir::InlinerInterface &interface,
+                                  mlir::Region *src, mlir::Region *dest,
+                                  bool wouldBeCloned,
+                                  mlir::IRMapping &valueMapping) {
+  for (mlir::Block &block : *src) {
+    for (mlir::Operation &op : block) {
+      if (llvm::isa<mlir::UnrealizedConversionCastOp>(op))
+        continue;
+      if (!interface.isLegalToInline(&op, dest, wouldBeCloned, valueMapping))
+        return false;
+      if (interface.shouldAnalyzeRecursively(&op)) {
+        for (mlir::Region &nested : op.getRegions()) {
+          if (!isLegalToInlineRegion(interface, &nested, dest, wouldBeCloned,
+                                     valueMapping))
+            return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+static bool isCallSiteLegalToInline(
+    const mlir::Inliner::ResolvedCall &resolvedCall,
+    const mlir::InlinerInterface &interface, bool wouldBeCloned) {
+  mlir::CallOpInterface call = resolvedCall.call;
+  mlir::Region *calleeRegion = resolvedCall.targetNode->getCallableRegion();
+  mlir::Region *destRegion = call->getParentRegion();
+
+  if (!calleeRegion || calleeRegion->empty() || !destRegion)
+    return false;
+
+  mlir::Operation *callableOp = calleeRegion->getParentOp();
+  if (!interface.isLegalToInline(call.getOperation(), callableOp,
+                                 wouldBeCloned))
+    return false;
+
+  mlir::Block &entryBlock = calleeRegion->front();
+  auto callArgs = call.getArgOperands();
+  if (callArgs.size() != entryBlock.getNumArguments())
+    return false;
+
+  mlir::IRMapping valueMapping;
+  for (auto [blockArg, callArg] :
+       llvm::zip(entryBlock.getArguments(), callArgs)) {
+    valueMapping.map(blockArg, callArg);
+  }
+
+  if (!interface.isLegalToInline(destRegion, calleeRegion, wouldBeCloned,
+                                 valueMapping))
+    return false;
+
+  return isLegalToInlineRegion(interface, calleeRegion, destRegion,
+                               wouldBeCloned, valueMapping);
+}
+
+// inline std::optional<int> getMLIRInliningCostEstimate(
+//     const mlir::Inliner::ResolvedCall &resolvedCall,
+//     bool wouldBeCloned = true,
+//     std::optional<llvm::InlineCostFeatures> *outFeatures = nullptr) {
+//   if (!resolvedCall.call)
+//     return std::nullopt;
+
+//   mlir::InlinerInterface interface(resolvedCall.call->getContext());
+//   if (!isCallSiteLegalToInline(resolvedCall, interface, wouldBeCloned))
+//     return std::nullopt;
+
+//   auto costFeatures = getMLIRInliningCostFeatures(resolvedCall);
+//   if (!costFeatures)
+//     return std::nullopt;
+
+//   int costEstimate = 0;
+//   for (size_t i = 0;
+//        i < static_cast<size_t>(llvm::InlineCostFeatureIndex::NumberOfFeatures);
+//        ++i) {
+//     auto costIdx = static_cast<llvm::InlineCostFeatureIndex>(i);
+//     if (llvm::isHeuristicInlineCostFeature(costIdx))
+//       costEstimate += (*costFeatures)[i];
+//   }
+
+//   if (outFeatures)
+//     *outFeatures = *costFeatures;
+
+//   return costEstimate;
+// }
+
+inline std::optional<int> getMLIRInliningCostEstimate(
+    const mlir::Inliner::ResolvedCall &resolvedCall, bool wouldBeCloned = true,
+    std::optional<llvm::InlineCostFeatures> *outFeatures = nullptr) {
+  if (!resolvedCall.call)
+    return std::nullopt;
+
+  mlir::InlinerInterface interface(resolvedCall.call->getContext());
+  if (!isCallSiteLegalToInline(resolvedCall, interface, wouldBeCloned))
+    return std::nullopt;
+
+  auto costFeatures = getMLIRInliningCostFeatures(resolvedCall);
+  if (!costFeatures)
+    return std::nullopt;
+
+  int costEstimate = 0;
+  for (size_t i = 0;
+       i < static_cast<size_t>(llvm::InlineCostFeatureIndex::NumberOfFeatures);
+       ++i) {
+    auto costIdx = static_cast<llvm::InlineCostFeatureIndex>(i);
+    if (!llvm::isHeuristicInlineCostFeature(costIdx))
+      continue;
+
+    int val = (*costFeatures)[i];
+    if (costIdx == llvm::InlineCostFeatureIndex::sroa_savings ||
+        costIdx == llvm::InlineCostFeatureIndex::load_elimination) {
+      costEstimate -= val;
+    } else {
+      costEstimate += val;
+    }
+  }
+
+  if (outFeatures)
+    *outFeatures = *costFeatures;
+
+  return costEstimate;
+}
+
 std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface CB) {
     const Inliner::ResolvedCall &resolvedCall) {
+  
+  // auto getOpName = [](mlir::Operation *op) -> llvm::StringRef {
+  // if (!op)
+  //   return "<null>";
+  // if (auto sym = op->getAttrOfType<mlir::StringAttr>(
+  //         mlir::SymbolTable::getSymbolAttrName()))
+  //   return sym.getValue();
+  // return "<unnamed>";
+  // };
+
 
   CallOpInterface CB = resolvedCall.call;
-  if (auto Skip = getSkipAdviceIfUnreachableCallsite(CB))
-    return Skip;
-
-
   FunctionOpInterface Caller = CB->getParentOfType<FunctionOpInterface>();
   Operation *calleeOp = call_interface_impl::resolveCallable(CB, &advisorSymbolTable);
+  // auto callerName = Caller ? SymbolTable::getSymbolName(Caller).getValue()
+  //                          : StringRef("<unknown-caller>");
+  // auto calleeName = calleeOp ? SymbolTable::getSymbolName(calleeOp).getValue()
+  //                            : StringRef("<unresolved-callee>");
+  // LDBG() << "advice request " << callerName << " -> " << calleeName;
+  
+  // llvm::errs() << "[Advisor] " << getOpName(Caller) << " -> "
+              //  << getOpName(calleeOp) << "\n";
+
+  if (auto Skip = getSkipAdviceIfUnreachableCallsite(CB)) {
+    // LDBG() << "observation skipped: unreachable callsite " << callerName
+    //        << " -> " << calleeName;
+    return Skip;
+  }
+
+
   FunctionOpInterface Callee = dyn_cast_or_null<FunctionOpInterface>(calleeOp);
+  // In getAdvice() right before returning nullptr, or before each early return in getAdviceImpl():
 
   if (Opts.ml_inliner_skip_policy == SkipMLPolicyCriteria::IfCallerIsNotCold) {
     if (!Caller.getOperation()->hasAttr("cold")) {
+      // LDBG() << "observation skipped: caller is not cold " << callerName
+      //        << " -> " << calleeName;
 
       // Return a MLInlineAdvice, despite delegating to the default advice,
       // because we need to keep track of the internal state. This is different
@@ -699,6 +916,8 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface
   // Same thing if this is a recursive case.
   if (MandatoryKind == MLInlineAdvisor::MandatoryInliningKind::Never ||
     (Caller == Callee) || (!Caller || !Callee)){
+    // LDBG() << "observation skipped: never-inline, recursive, or unresolved "
+    //        << callerName << " -> " << calleeName;
     return getMandatoryAdvice(CB, false);
   }
 
@@ -709,6 +928,8 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface
   // If we need to stop, we won't want to track anymore any state changes, so
   // we just return the base InlineAdvice, which acts as a noop.
   if (ForceStop) {
+    // LDBG() << "observation skipped: force stop " << callerName << " -> "
+    //        << calleeName;
     // ORE.emit([&] {
     //   return OptimizationRemarkMissed(DEBUG_TYPE, "ForceStop", &CB)
     //          << "Won't attempt inlining because module size grew too much.";
@@ -721,7 +942,7 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface
     return std::make_unique<MLInlineAdvice>(this, CB, false);
   }
 
-  int CostEstimate = 0;
+  
   // if (!Mandatory) {
   //   auto IsCallSiteInlinable =
   //       llvm::getInliningCostEstimate(CB, TIR, GetAssumptionCache);
@@ -740,8 +961,31 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface
   //   return std::make_unique<llvm::InlineAdvice>(this, CB, ORE, false);
   // }
 
-  if (Mandatory)
+  if (Mandatory) {
+    // LDBG() << "observation skipped: mandatory inline " << callerName << " -> "
+    //        << calleeName;
     return getMandatoryAdvice(CB, true);
+  }
+  
+  auto costFeatures = getMLIRInliningCostFeatures(resolvedCall);
+  if (!costFeatures) {
+      // LDBG() << "observation skipped: no cost features " << callerName << " -> "
+      //        << calleeName;
+      return std::make_unique<MLInlineAdvice>(this, CB, false);
+  }
+
+  int costEstimate = 0;
+  if (!Mandatory) {
+    auto isCallSiteInlinable = getMLIRInliningCostEstimate(
+        resolvedCall, /*wouldBeCloned=*/true, &costFeatures);
+    if (!isCallSiteInlinable) {
+      // LDBG() << "observation skipped: callsite not inlinable " << callerName
+      //        << " -> " << calleeName;
+      return std::make_unique<MLInlineAdvice>(
+          this, CB, /*isInliningRecommended=*/false);
+    }
+    costEstimate = *isCallSiteInlinable;
+  }
 
   auto NumCtantParams = 0;
 
@@ -782,7 +1026,7 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface
       CalleeBefore.BlocksReachedFromConditionalInstruction;
   *ModelRunner->getTensor<int64_t>(llvm::FeatureIndex::callee_users) =
       CalleeBefore.Uses;
-  *ModelRunner->getTensor<int64_t>(llvm::FeatureIndex::cost_estimate) = CostEstimate;
+  *ModelRunner->getTensor<int64_t>(llvm::FeatureIndex::cost_estimate) = costEstimate;
   *ModelRunner->getTensor<int64_t>(llvm::FeatureIndex::is_callee_avail_external) =
           isAvailableExternally(Callee);
   *ModelRunner->getTensor<int64_t>(llvm::FeatureIndex::is_caller_avail_external) =
@@ -810,8 +1054,11 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface
   Region *CalleeRegion =
       resolvedCall.targetNode->getCallableRegion();
 
-  if (!CallerRegion || !CalleeRegion)
+  if (!CallerRegion || !CalleeRegion) {
+    // LDBG() << "observation skipped: missing caller/callee region " << callerName
+    //        << " -> " << calleeName;
     return std::make_unique<MLInlineAdvice>(this, CB, false);
+  }
 
   auto countOps = [](Region *region) -> int64_t {
     unsigned count = 0;
@@ -821,15 +1068,16 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdviceImpl(//CallOpInterface
     return count;
   };
 
-  unsigned CallerOps = countOps(CallerRegion);
-  unsigned CalleeOps = countOps(CalleeRegion);
-  unsigned ratio = CalleeOps * 100 / CallerOps;
+  // unsigned CallerOps = countOps(CallerRegion);
+  // unsigned CalleeOps = countOps(CalleeRegion);
+  // unsigned ratio = CalleeOps * 100 / CallerOps;
 
   // Add the cost features
   for (size_t I = 0;
        I < static_cast<size_t>(llvm::InlineCostFeatureIndex::NumberOfFeatures); ++I) {
     *ModelRunner->getTensor<int64_t>(inlineCostFeatureToMlFeature(
-        static_cast<llvm::InlineCostFeatureIndex>(I))) = ratio;
+        // static_cast<llvm::InlineCostFeatureIndex>(I))) = ratio;
+        static_cast<llvm::InlineCostFeatureIndex>(I))) = costFeatures->at(I);
   }
  
   // This one would have been set up to be right at the end.
@@ -877,6 +1125,10 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdvice(const Inliner::Resolv
                                                        bool MandatoryOnly){
 
   CallOpInterface CB = resolvedCall.call;
+  llvm::errs() << "[getAdvice-null] "
+             << (resolvedCall.sourceNode ? resolvedCall.sourceNode->getCallableRegion()->getParentOp()->getAttrOfType<StringAttr>(SymbolTable::getSymbolAttrName()).getValue() : StringRef("<no-caller>"))
+             << " -> " << resolvedCall.call
+             << " mandatoryFirst=" << MandatoryOnly << "\n";
 
   if (!MandatoryOnly)
     return getAdviceImpl(resolvedCall);
@@ -891,6 +1143,15 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdvice(const Inliner::Resolv
 std::unique_ptr<MLInlineAdvice>
 MLInlineAdvisor::getAdviceFromModel(const Inliner::ResolvedCall &resolvedCall) {
   CallOpInterface cb = resolvedCall.call;
+  // auto caller = cb->getParentOfType<FunctionOpInterface>();
+  // Operation *callee =
+  //     call_interface_impl::resolveCallable(cb, &advisorSymbolTable);
+  // LDBG() << "model observation "
+  //        << (caller ? SymbolTable::getSymbolName(caller).getValue()
+  //                   : StringRef("<unknown-caller>"))
+  //        << " -> "
+  //        << (callee ? SymbolTable::getSymbolName(callee).getValue()
+  //                   : StringRef("<unresolved-callee>"));
   return std::make_unique<MLInlineAdvice>(
       this, cb, static_cast<bool>(ModelRunner->evaluate<int64_t>()));
 }
