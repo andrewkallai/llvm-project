@@ -1157,10 +1157,10 @@ std::unique_ptr<MLInlineAdvice> MLInlineAdvisor::getAdvice(const Inliner::Resolv
                                                        bool MandatoryOnly){
 
   CallOpInterface CB = resolvedCall.call;
-  llvm::errs() << "[getAdvice-null] "
-             << (resolvedCall.sourceNode ? resolvedCall.sourceNode->getCallableRegion()->getParentOp()->getAttrOfType<StringAttr>(SymbolTable::getSymbolAttrName()).getValue() : StringRef("<no-caller>"))
-             << " -> " << resolvedCall.call
-             << " mandatoryFirst=" << MandatoryOnly << "\n";
+  // llvm::errs() << "[getAdvice-null] "
+            //  << (resolvedCall.sourceNode ? resolvedCall.sourceNode->getCallableRegion()->getParentOp()->getAttrOfType<StringAttr>(SymbolTable::getSymbolAttrName()).getValue() : StringRef("<no-caller>"))
+            //  << " -> " << resolvedCall.call
+            //  << " mandatoryFirst=" << MandatoryOnly << "\n";
 
   if (!MandatoryOnly)
     return getAdviceImpl(resolvedCall);

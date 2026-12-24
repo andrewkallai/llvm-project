@@ -717,13 +717,13 @@ Inliner::Impl::inlineCallsInSCC(InlinerInterfaceImpl &inlinerIface,
     std::unique_ptr<MLInlineAdvice> advice;
     if (analysis)
       advice = std::move(analysis->get().getMLInlineAdvice());
-    llvm::errs() << "[Inliner] call=" << it.call
-             << " inHistory=" << inHistory
-             << " blocked=" << blockedEdges.contains(edge)
-             << " doInline=" << doInline
-             << " hasAdvice=" << (advice != nullptr)
-             << " rec=" << (advice ? advice->isInliningRecommended() : -1)
-             << "\n";
+    // llvm::errs() << "[Inliner] call=" << it.call
+            //  << " inHistory=" << inHistory
+            //  << " blocked=" << blockedEdges.contains(edge)
+            //  << " doInline=" << doInline
+            //  << " hasAdvice=" << (advice != nullptr)
+            //  << " rec=" << (advice ? advice->isInliningRecommended() : -1)
+            //  << "\n";
     CallOpInterface call = it.call;
     LLVM_DEBUG({
       if (doInline)
