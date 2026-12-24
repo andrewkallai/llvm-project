@@ -241,6 +241,7 @@ void InlinerPass::runOnOperation() {
   opts.ml_inliner_model_under_training = modelUnderTrainingPath;
   opts.ml_inliner_output_spec_override = outputSpecOverridePath;
   opts.ml_inliner_trained_model_feed_prefix = trainedModelFeedPrefix;
+  opts.interactive_model_runner_echo_reply = interactiveModelRunnerEchoReply;
 
 //   LDBG() << "Interactive channel: " << inlinerInteractiveChannelBase;
 // LDBG() << "Include default: " << inlinerInteractiveIncludeDefault;

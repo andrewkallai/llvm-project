@@ -382,6 +382,11 @@ def InlinerPass : Pass<"inline"> {
           "In interactive mode, also send the default policy decision: "
           "inlining_default">,
 
+    Option<"interactiveModelRunnerEchoReply",
+          "interactive-model-runner-echo-reply", "bool",
+          /*default=*/"false",
+          "In interactive mode, echo the model reply to stderr">,
+
     Option<"mlAdvisorKeepFpiCache",
           "ml-advisor-keep-fpi-cache", "bool",
           /*default=*/"false",
