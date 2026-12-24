@@ -329,7 +329,15 @@ void InlinerPass::runOnOperation() {
 
   if (mandatoryOnly){
     mandatoryOnly = false;
-    if (failed(inliner.doInlining()))
+    // The first run erased the callables that became dead, but their nodes are
+    // still in the call graph. Use a new one for the second run.
+    CallGraph updatedCG(op);
+    if (auto analysis = getCachedAnalysis<MLInlineAnalysis>())
+      if (auto *advisor = analysis->get().getMLInlineAdvisor())
+        advisor->updateCallGraph(updatedCG);
+    Inliner secondInliner(op, updatedCG, *this, getAnalysisManager(),
+                          runPipelineHelper, config, profitabilityCb);
+    if (failed(secondInliner.doInlining()))
       signalPassFailure();
   }
 

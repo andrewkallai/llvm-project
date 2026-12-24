@@ -286,7 +286,7 @@ MLInlineAdvisor::MLInlineAdvisor(
       Opts(getAnalysisOptions(*moduleOp)),
       FeatureMap(getInitialFeatureMap()),
       getDefaultAdvice(getDefaultAdvice),
-      CG(AM.getAnalysis<CallGraph>()),
+      CG(&AM.getAnalysis<CallGraph>()),
       InitialIRSize(getModuleIRSize()),
       CurrentIRSize(InitialIRSize) {
 
@@ -404,7 +404,7 @@ MLInlineAdvisor::MLInlineAdvisor(
 
 unsigned MLInlineAdvisor::getInitialFunctionLevel(FunctionOpInterface F) const {
   Region *region = F.getCallableRegion();
-  CallGraphNode *node = region ? CG.lookupNode(region) : nullptr;
+  CallGraphNode *node = region ? CG->lookupNode(region) : nullptr;
   return node ? FunctionLevels.lookup(node) : 0;
 }
 
@@ -448,12 +448,16 @@ void MLInlineAdvisor::onPassEntry(llvm::ArrayRef<CallGraphNode *> curSCC) {
             //  << AdjNode->isExternal() << "\n";
       if (AdjNode->isExternal())
         continue;
+      // Inlining doesn't update the call graph, so there may still be edges to
+      // callees that were deleted.
+      if (DeadCallGraphNodes.contains(AdjNode))
+        continue;
       // assert(!AdjNode->isExternal());
       auto AdjFunc = dyn_cast<FunctionOpInterface>(
         AdjNode->getCallableRegion()->getParentOp());
       
 
-      assert(!DeadCallGraphNodes.contains(AdjNode) && (AdjFunc && !AdjFunc.isExternal()));
+      assert(AdjFunc && !AdjFunc.isExternal());
       auto I = AllNodes.insert(AdjNode);
       // We've discovered a new function.
       if (I.second) {
@@ -514,6 +518,36 @@ void MLInlineAdvisor::onPassExit(llvm::ArrayRef<CallGraphNode *> curSCC) {
   assert(EdgeCount >= EdgesOfLastSeenNodes);
 }
 
+void MLInlineAdvisor::updateCallGraph(CallGraph &NewCG) {
+  // Everything below may refer to erased callables, so start over from the
+  // nodes of the new call graph.
+  FPICache.clear();
+  NodesInLastSCC.clear();
+  DeadCallGraphNodes.clear();
+  DeadFunctions.clear();
+  AllNodes.clear();
+  EdgesOfLastSeenNodes = 0;
+  EdgeCount = 0;
+
+  llvm::DenseMap<CallGraphNode *, unsigned> NewFunctionLevels;
+  for (CallGraphNode *NewNode : NewCG) {
+    if (NewNode->isExternal())
+      continue;
+    // The old nodes are keyed by region, which is only compared here. Regions
+    // of erased callables are never dereferenced.
+    Region *region = NewNode->getCallableRegion();
+    CallGraphNode *OldNode = CG->lookupNode(region);
+    NewFunctionLevels[NewNode] = OldNode ? FunctionLevels.lookup(OldNode) : 0;
+    AllNodes.insert(NewNode);
+    if (auto F = dyn_cast<FunctionOpInterface>(region->getParentOp()))
+      EdgeCount += getLocalCalls(F);
+  }
+  FunctionLevels = std::move(NewFunctionLevels);
+  NodeCount = AllNodes.size();
+  CurrentIRSize = getModuleIRSize();
+  CG = &NewCG;
+}
+
 int64_t MLInlineAdvisor::getLocalCalls(FunctionOpInterface &F) {
   return getCachedFPI(F).DirectCallsToDefinedFunctions;
 }
@@ -566,14 +600,12 @@ void MLInlineAdvisor::onSuccessfulInlining(const MLInlineAdvice &Advice,
     // valid SCC.
     if (CalleeWasDeleted) {
       --NodeCount;
-      auto callable =
-      dyn_cast<CallableOpInterface>(Callee.getOperation());
-
-      if (callable){
-        if (auto *node = CG.lookupNode(callable.getCallableRegion())) {
-          NodesInLastSCC.erase(node);
-          DeadCallGraphNodes.insert(node);
-        }
+      // The body was moved into the caller, so the callee now looks like a
+      // declaration and getCallableRegion() would return null. Look up the node
+      // with the function body instead.
+      if (auto *node = CG->lookupNode(&Callee.getFunctionBody())) {
+        NodesInLastSCC.erase(node);
+        DeadCallGraphNodes.insert(node);
       }
       DeadFunctions.insert(Callee);
     } else {

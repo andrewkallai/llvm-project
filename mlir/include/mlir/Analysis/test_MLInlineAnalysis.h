@@ -134,6 +134,11 @@ public:
   void onPassEntry(llvm::ArrayRef<CallGraphNode *> curSCC);
   void onPassExit(llvm::ArrayRef<CallGraphNode *> curSCC);
 
+  /// Switch to `NewCG`, built after an inliner run erased dead callables. The
+  /// previous call graph must still be alive. Initial function levels are kept,
+  /// and the module-wide features are recomputed.
+  void updateCallGraph(CallGraph &NewCG);
+
   // int64_t getIRSize(Function &F) const {
   int64_t getIRSize(FunctionOpInterface &F) const {
     return getCachedFPI(F).TotalInstructionCount;
@@ -219,7 +224,7 @@ private:
 
 
   // llvm::LazyCallGraph &CG;
-  CallGraph &CG;
+  CallGraph *CG;
 
   int64_t NodeCount = 0;
   int64_t EdgeCount = 0;
