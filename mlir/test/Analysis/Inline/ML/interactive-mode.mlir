@@ -6,10 +6,11 @@
 // RUN: cp %S/../../../../../llvm/lib/Analysis/models/interactive_host.py %t.rundir
 // RUN: cp %S/Inputs/interactive_main.py %t.rundir
 // RUN: %python %t.rundir/interactive_main.py %t.channel-basename \
-// RUN:    mlir-opt --inline='enable-ml-inliner=release inliner-interactive-channel-base=%t.channel-basename' -interactive-model-runner-echo-reply \
+// RUN:    mlir-opt --inline='enable-ml-inliner=release inliner-interactive-channel-base=%t.channel-basename  interactive-model-runner-echo-reply=true' \
 // RUN:    %S/Inputs/test-module.mlir -o /dev/null | FileCheck %s
+//-interactive-model-runner-echo-reply 
 // RUN: %python %t.rundir/interactive_main.py %t.channel-basename \
-// RUN:    mlir-opt --inline='enable-ml-inliner=release inliner-interactive-channel-base=%t.channel-basename inliner-interactive-include-default=true' -interactive-model-runner-echo-reply \
+// RUN:    mlir-opt --inline='enable-ml-inliner=release inliner-interactive-channel-base=%t.channel-basename inliner-interactive-include-default=true  interactive-model-runner-echo-reply=true' \
 // RUN:    %S/Inputs/test-module.mlir -o /dev/null | FileCheck %s -check-prefixes=CHECK,CHECK-DEFAULT
 
 
